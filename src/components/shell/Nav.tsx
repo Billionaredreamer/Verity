@@ -19,8 +19,10 @@ const SECTIONS = [
   { href: "/portfolio", label: "Portfolio", hint: "Read-only positions and risk" },
   // Added after the handover's six at Sandra's direction (Dec 2026): the
   // trading buddy is the product's new direction. Last, not first, until she
-  // decides where it belongs in the priority order.
+  // decides where it belongs in the priority order. Buddy is setup; Session
+  // is the live call.
   { href: "/buddy", label: "Buddy", hint: "Your trading buddy — teach it how you trade" },
+  { href: "/session", label: "Session", hint: "Trade live with your buddy on the call" },
 ] as const;
 
 export function Nav() {

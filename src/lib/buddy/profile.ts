@@ -89,15 +89,16 @@ const FILLERS = new Set(["um", "uh", "erm", "er", "hmm", "like", "so", "okay", "
 /**
  * Turn one spoken or typed answer into a list of separate rules.
  *
- * People list things as "A, B and C" or "A plus B" when talking, so those are
- * the split points. "and" is only a split point between words, never inside
+ * People list things as "A, B and C" when talking, so those are the split
+ * points. "plus" is deliberately not one: traders name combined triggers that
+ * way ("UT plus STC"), and splitting it turned one rule into two. "and" is only a split point between words, never inside
  * one ("candle" stays whole). Leading and trailing filler words are dropped;
  * filler in the middle of a phrase is left alone because it may carry meaning
  * ("feels like a trap").
  */
 export function splitAnswer(answer: string): string[] {
   const parts = answer
-    .split(/[,;\n]|\s+(?:and|plus|also|then)\s+|\s*&\s*/i)
+    .split(/[,;\n]|\s+(?:and|also)\s+|\s*&\s*/i)
     .map(cleanPhrase)
     .filter((p) => p.length > 0);
 

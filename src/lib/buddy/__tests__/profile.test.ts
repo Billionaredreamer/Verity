@@ -19,6 +19,13 @@ describe("splitAnswer", () => {
     ]);
   });
 
+  it("keeps a combined trigger like 'UT plus STC' as one rule", () => {
+    expect(splitAnswer("an order block and my UT plus STC trigger")).toEqual([
+      "An order block",
+      "My UT plus STC trigger",
+    ]);
+  });
+
   it("does not split inside words that contain 'and'", () => {
     expect(splitAnswer("a clean candle close")).toEqual(["A clean candle close"]);
   });

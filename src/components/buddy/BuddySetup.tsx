@@ -19,56 +19,21 @@ import {
   applyAnswer,
   emptyProfile,
   missingSteps,
-  parseStoredProfile,
   questionFor,
   SETUP_STEPS,
   type BuddyProfile,
   type SetupStepId,
 } from "@/lib/buddy/profile";
-
-const STORAGE_KEY = "verity.buddy.profile.v1";
-
-/* Minimal shape of the Web Speech recognition API. It is not in TypeScript's
-   DOM lib, so we model only what we use rather than reach for `any`. */
-interface RecognitionResultEvent {
-  resultIndex: number;
-  results: ArrayLike<{ isFinal: boolean; 0: { transcript: string } }>;
-}
-interface Recognition {
-  lang: string;
-  interimResults: boolean;
-  continuous: boolean;
-  onresult: ((e: RecognitionResultEvent) => void) | null;
-  onend: (() => void) | null;
-  onerror: ((e: { error: string }) => void) | null;
-  start(): void;
-  stop(): void;
-}
-type RecognitionCtor = new () => Recognition;
-
-function getRecognitionCtor(): RecognitionCtor | null {
-  if (typeof window === "undefined") return null;
-  const w = window as unknown as { SpeechRecognition?: RecognitionCtor; webkitSpeechRecognition?: RecognitionCtor };
-  return w.SpeechRecognition ?? w.webkitSpeechRecognition ?? null;
-}
-
-function loadProfile(): BuddyProfile | null {
-  try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
-    return raw ? parseStoredProfile(JSON.parse(raw)) : null;
-  } catch {
-    return null;
-  }
-}
-
-function saveProfile(p: BuddyProfile): boolean {
-  try {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(p));
-    return true;
-  } catch {
-    return false;
-  }
-}
+import {
+  clearProfile,
+  getRecognitionCtor,
+  loadProfile,
+  loadVoice,
+  micErrorMessage,
+  saveProfile,
+  saveVoice,
+  type Recognition,
+} from "./browser";
 
 type Line = { who: "buddy" | "you"; text: string };
 
@@ -106,6 +71,7 @@ export function BuddySetup() {
   // Restore a saved buddy, or open the conversation.
   useEffect(() => {
     setHydrated(true);
+    setVoiceName(loadVoice());
     const stored = loadProfile();
     if (stored) {
       setProfile(stored);
@@ -141,12 +107,7 @@ export function BuddySetup() {
       for (let i = 0; i < e.results.length; i++) text += e.results[i]?.[0].transcript ?? "";
       setAnswer(base + text);
     };
-    rec.onerror = (e) =>
-      setMicError(
-        e.error === "not-allowed"
-          ? "Microphone permission was denied. Allow it in your browser, or type your answer."
-          : `The microphone stopped (${e.error}). You can try again or type.`,
-      );
+    rec.onerror = (e) => setMicError(micErrorMessage(e.error));
     rec.onend = () => setListening(false);
     recRef.current = rec;
     setListening(true);
@@ -202,11 +163,7 @@ export function BuddySetup() {
   }
 
   function startOver() {
-    try {
-      window.localStorage.removeItem(STORAGE_KEY);
-    } catch {
-      /* storage blocked: nothing to clear */
-    }
+    clearProfile();
     const fresh = emptyProfile();
     setProfile(fresh);
     setStepIndex(0);
@@ -370,7 +327,10 @@ export function BuddySetup() {
                   <select
                     id="buddy-voice"
                     value={voiceName ?? ""}
-                    onChange={(e) => setVoiceName(e.target.value || null)}
+                    onChange={(e) => {
+                      setVoiceName(e.target.value || null);
+                      saveVoice(e.target.value || null);
+                    }}
                     className="min-w-0 flex-1 rounded-card border border-line bg-base px-2 py-1.5 text-xs"
                   >
                     <option value="">Browser default</option>
@@ -400,6 +360,11 @@ export function BuddySetup() {
                 <button type="button" onClick={startOver} className="ml-2 text-accent hover:underline">
                   Start over
                 </button>
+              )}
+              {done && missingSteps(profile).length === 0 && (
+                <a href="/session" className="mt-3 block rounded-card bg-accent px-4 py-2.5 text-center text-sm font-medium text-base">
+                  Start a live session with {profile.name}
+                </a>
               )}
             </div>
           </div>
