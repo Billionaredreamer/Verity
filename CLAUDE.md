@@ -155,12 +155,16 @@ with the reason shown. The buddy reminds the trader of their own rules and
 never tells them to buy or sell. Profile and journal live in the browser's
 localStorage until persistence exists, and the UI says so. Futures (MNQ/NQ)
 have no data adapter, so an index ETF's gamma stands in, labelled as such.
+`extension/` is the Verity Buddy browser extension (Manifest V3): it syncs the
+profile from the app's own pages, injects a floating buddy into the tab the
+trader chooses, and calls `/api/buddy` through its service worker. It has no
+data or logic of its own; see `extension/README.md`.
 
 **Absent.** Auth (`userId` is hardcoded `"local-user"`), persistence (no
 database is wired; the entity list in §9 is a schema sketch), voice on the
 Terminal (the control is rendered disabled; the buddy has browser voice),
 trade monitoring and alerts (types exist in `schema/core.ts`, no engine),
-real-time streaming, the browser extension, the buddy marketplace.
+real-time streaming, the buddy marketplace.
 
 Before starting a phase, check whether the interfaces it needs already exist.
 They usually do, unimplemented on purpose.

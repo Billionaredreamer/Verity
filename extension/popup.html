@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Verity Buddy</title>
+<style>
+  body { margin: 0; width: 300px; background: #090a0d; color: #e8ecf3; font: 14px system-ui, -apple-system, "Segoe UI", sans-serif; }
+  main { padding: 16px; display: flex; flex-direction: column; gap: 12px; }
+  h1 { margin: 0; font-size: 16px; }
+  p { margin: 0; color: #949dad; font-size: 12px; line-height: 1.45; }
+  .ok { color: #2dc4a8; }
+  .warn { color: #e9c46a; }
+  button { min-height: 40px; border: 0; border-radius: 8px; background: #7aa2f7; color: #090a0d; font: 600 14px inherit; font-family: inherit; cursor: pointer; }
+  button.secondary { background: transparent; color: #e8ecf3; border: 1px solid #262a33; }
+  button:disabled { opacity: .4; cursor: not-allowed; }
+  label { font-size: 11px; color: #636b7a; text-transform: uppercase; letter-spacing: .06em; }
+  input { width: 100%; box-sizing: border-box; margin-top: 4px; padding: 8px; border-radius: 6px; border: 1px solid #262a33; background: #0f1115; color: #e8ecf3; font: 13px ui-monospace, monospace; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Verity Buddy</h1>
+  <p id="status">Loading…</p>
+  <button id="show">Show my buddy on this tab</button>
+  <button id="open" class="secondary">Open the Verity app</button>
+  <div>
+    <label for="url">Verity app address</label>
+    <input id="url" spellcheck="false">
+  </div>
+  <button id="save" class="secondary">Save address</button>
+  <p>Your buddy talks to your Verity app and reads your rules from it. It never places trades.</p>
+</main>
+<script src="popup.js"></script>
+</body>
+</html>

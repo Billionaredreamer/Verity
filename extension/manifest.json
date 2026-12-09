@@ -1,0 +1,23 @@
+{
+  "manifest_version": 3,
+  "name": "Verity Buddy",
+  "version": "0.1.0",
+  "description": "Your Verity trading buddy, on top of any chart. Talks to your Verity app; never places trades.",
+  "action": {
+    "default_title": "Verity Buddy",
+    "default_popup": "popup.html"
+  },
+  "background": {
+    "service_worker": "background.js"
+  },
+  "permissions": ["storage", "activeTab", "scripting"],
+  "host_permissions": ["http://localhost:3000/*"],
+  "optional_host_permissions": ["https://*/*", "http://*/*"],
+  "content_scripts": [
+    {
+      "matches": ["http://localhost:3000/*"],
+      "js": ["sync.js"],
+      "run_at": "document_idle"
+    }
+  ]
+}
