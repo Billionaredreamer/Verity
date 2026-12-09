@@ -17,6 +17,10 @@ const SECTIONS = [
   { href: "/markets", label: "Markets", hint: "Regime, sectors, breadth, events" },
   { href: "/signals", label: "Signals", hint: "Explainable setups" },
   { href: "/portfolio", label: "Portfolio", hint: "Read-only positions and risk" },
+  // Added after the handover's six at Sandra's direction (Dec 2026): the
+  // trading buddy is the product's new direction. Last, not first, until she
+  // decides where it belongs in the priority order.
+  { href: "/buddy", label: "Buddy", hint: "Your trading buddy — teach it how you trade" },
 ] as const;
 
 export function Nav() {
