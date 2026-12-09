@@ -19,14 +19,30 @@
     }
   }
 
+  let timer = null;
+
+  // When the extension is installed, reloaded or updated, a copy of this
+  // script left running in an already-open tab loses its connection
+  // ("Extension context invalidated"). It must stop quietly then; the fresh
+  // copy takes over when the tab is reloaded.
+  function stop() {
+    window.removeEventListener("storage", push);
+    if (timer !== null) window.clearInterval(timer);
+  }
+
   function push() {
+    if (!chrome.runtime || !chrome.runtime.id) return stop();
     const profile = readJson(PROFILE_KEY);
     const voice = readJson(VOICE_KEY);
-    chrome.runtime.sendMessage({ type: "sync", profile, voice, appUrl: window.location.origin });
+    try {
+      chrome.runtime.sendMessage({ type: "sync", profile, voice, appUrl: window.location.origin }).catch(stop);
+    } catch {
+      stop();
+    }
   }
 
   push();
   // The setup page saves when the trader finishes or edits; pick that up.
   window.addEventListener("storage", push);
-  window.setInterval(push, 5000);
+  timer = window.setInterval(push, 5000);
 })();
