@@ -52,7 +52,12 @@ function resolve<T>(
   requested: string | undefined,
   envVar: string,
 ): T {
-  const key = (requested ?? "mock").toLowerCase();
+  // An empty value means "not set", same as a missing one. Hosting dashboards
+  // (Vercel included) make it easy to save a variable with no value, and that
+  // took the whole app down as `""` is not a provider. Mock is still labelled
+  // MOCK on every surface, so this is not a silent substitution; a value that
+  // names an unknown provider still throws.
+  const key = (requested?.trim() || "mock").toLowerCase();
   const factory = registry[key];
   if (!factory) {
     const available = Object.keys(registry).join(", ");

@@ -141,10 +141,39 @@ Writing a real adapter is a new file implementing the interface plus one
 registry line; it is genuinely *not* just flipping an environment variable,
 and the `.env.example` provider list names candidates, not working options.
 
+**Trading buddy (added Dec 2026, Sandra's new direction).** `/buddy` is a
+voice-first setup where the trader teaches their buddy their rules
+(`lib/buddy/profile.ts`). `/session` is the live call: levels from the gamma
+engine in the trader's words (ceiling, floor, flip, magnet), a news guard
+that enforces the trader's own no-trade rule, a rules score from what the
+trader ticks, and a journal with a recap (`lib/buddy/session.ts`, pure and
+tested). The buddy speaks through `lib/buddy/buddyReasoner.ts`: rules-based
+without a key, Claude with one, and either way its reply passes the same
+grounding check as the Terminal. Voice uses the browser's own speech
+recognition and synthesis; where those are missing the controls are disabled
+with the reason shown. The buddy reminds the trader of their own rules and
+never tells them to buy or sell. Profile and journal live in the browser's
+localStorage until persistence exists, and the UI says so. Futures (MNQ/NQ)
+have no data adapter, so an index ETF's gamma stands in, labelled as such.
+`extension/` is the Verity Buddy browser extension (Manifest V3): it syncs the
+profile from the app's own pages, injects a floating buddy into the tab the
+trader chooses, and calls `/api/buddy` through its service worker. It has no
+data or logic of its own; see `extension/README.md`.
+The extension also reads the trader's chart: the tab title and legend text
+(symbol, price, indicator values) go to `lib/buddy/chart.ts`, which labels
+them DELAYED with source `trader-chart` (as current as the trader's own
+feed, which Verity cannot verify), and they join the buddy's package so the
+grounding check accepts them. A screenshot goes to the model buddy only for
+shapes; any figure read off a picture fails grounding by design. The
+trader's own indicator (named in setup) is watched in the legend and spoken
+when its state changes. The mic stays open while the buddy talks so the
+trader can cut in; `lib/buddy/voice.ts` tells the trader from her echo.
+
 **Absent.** Auth (`userId` is hardcoded `"local-user"`), persistence (no
-database is wired; the entity list in §9 is a schema sketch), voice (the
-control is rendered disabled), trade monitoring and alerts (types exist in
-`schema/core.ts`, no engine), real-time streaming.
+database is wired; the entity list in §9 is a schema sketch), voice on the
+Terminal (the control is rendered disabled; the buddy has browser voice),
+trade monitoring and alerts (types exist in `schema/core.ts`, no engine),
+real-time streaming, the buddy marketplace.
 
 Before starting a phase, check whether the interfaces it needs already exist.
 They usually do, unimplemented on purpose.
