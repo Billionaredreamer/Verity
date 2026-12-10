@@ -30,6 +30,19 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 
     if (msg.type === "settings") return sendResponse(await settings());
 
+    if (msg.type === "capture") {
+      // A picture of the tab the trader put their buddy on. activeTab (granted
+      // by their click on "Show my buddy") covers it until they navigate away.
+      try {
+        const tab = sender.tab;
+        if (!tab || !tab.windowId) return sendResponse({ image: null });
+        const image = await chrome.tabs.captureVisibleTab(tab.windowId, { format: "jpeg", quality: 60 });
+        return sendResponse({ image: image.length <= 1_500_000 ? image : null });
+      } catch {
+        return sendResponse({ image: null });
+      }
+    }
+
     if (msg.type === "buddy") {
       const { appUrl, profile } = await settings();
       if (!profile) return sendResponse({ error: "No buddy yet. Open your Verity app and set one up on the Buddy page." });

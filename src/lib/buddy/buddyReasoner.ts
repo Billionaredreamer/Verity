@@ -22,6 +22,7 @@ import type { VerityContextPackage } from "@/lib/schema/core";
 import { GEX_ASSUMPTION } from "@/lib/engines/gammaEngine";
 import { checkGrounding, validateShape } from "@/lib/ai/grounding";
 import type { BuddyProfile } from "./profile";
+import { findIndicator, type ChartRead } from "./chart";
 import { describePlacement, fmt, type NewsGuard, type RuleCheck, type SessionLevel } from "./session";
 
 export interface BuddyContext {
@@ -35,6 +36,14 @@ export interface BuddyContext {
   news: NewsGuard;
   /** True on the first message of a session: the buddy gives its opening brief. */
   opening: boolean;
+  /** What the trader's own chart shows, read as text by the extension. `null` on the website. */
+  chart?: ChartRead | null;
+  /**
+   * A picture of the trader's chart (base64 JPEG), when the extension sent one.
+   * Only the model buddy looks at it, and only for shapes: any figure it reads
+   * off the picture would fail grounding, which is the point.
+   */
+  image?: string | null;
 }
 
 export interface BuddyReply {
@@ -49,7 +58,7 @@ export interface BuddyReasoner {
   reply(ctx: BuddyContext): Promise<BuddyReply>;
 }
 
-type Intent = "brief" | "levels" | "news" | "check" | "rules" | "price" | "risk" | "feelings" | "help";
+type Intent = "brief" | "see" | "levels" | "news" | "check" | "rules" | "price" | "risk" | "feelings" | "help";
 
 /**
  * Keyword intents, checked in order: "can I take this before CPI?" is a
@@ -58,6 +67,7 @@ type Intent = "brief" | "levels" | "news" | "check" | "rules" | "price" | "risk"
 const INTENTS: Array<[Intent, RegExp]> = [
   ["brief", /\b(brief|morning|start|ready|let'?s go|what'?s the plan|game ?plan|session)\b/i],
   ["check", /\b(should i|can i|take (it|this)|enter|entry|go (long|short)|buy|sell|long|short|setup|check)\b/i],
+  ["see", /\b(what do you see|see (my|the) chart|look at|my chart|indicators?|tfb|rsi|macd|reading)\b/i],
   ["feelings", /\b(nervous|scared|anxious|stress|tilt|frustrat|angry|revenge|panic|lost again|i keep losing)\b/i],
   ["news", /\b(news|red ?folder|cpi|ppi|fomc|fed|payrolls|nfp|event|calendar|data)\b/i],
   ["levels", /\b(level|levels|wall|walls|ceiling|floor|magnet|flip|gex|gamma)\b/i],
@@ -87,6 +97,7 @@ export class DeterministicBuddy implements BuddyReasoner {
     switch (intent) {
       case "brief": {
         lines.push(`Hey, it's ${ctx.profile.name}. I'm on.`);
+        if (ctx.chart) lines.push(...chartSentences(ctx).slice(0, 2));
         lines.push(levelsSentence(ctx));
         lines.push(newsSentence(ctx));
         if (ctx.profile.confluences.length > 0) {
@@ -95,6 +106,10 @@ export class DeterministicBuddy implements BuddyReasoner {
         if (ctx.pkg.gex?.provenance.state === "MOCK") lines.push("Heads up, this is practice data, not the live market.");
         break;
       }
+      case "see":
+        lines.push(...(ctx.chart ? chartSentences(ctx) : ["I can't see your chart from here. Open me with the Verity extension on your chart and I'll read it."]));
+        if (ctx.chart && ctx.image) lines.push("With an AI key I could describe the candles too; for now I read the numbers.");
+        break;
       case "levels":
         lines.push(levelsSentence(ctx));
         break;
@@ -140,7 +155,26 @@ export class DeterministicBuddy implements BuddyReasoner {
 
 function levelsSentence(ctx: BuddyContext): string {
   if (ctx.levels.length === 0) return `I couldn't get gamma levels for ${ctx.ticker} right now.`;
-  return `${ctx.ticker} levels from options gamma: ${listJoin(ctx.levels.map((l) => l.label.toLowerCase()))}.`;
+  const proxy = ctx.chart && ctx.chart.symbol.toUpperCase() !== ctx.ticker ? ` (standing in for ${ctx.chart.symbol} until futures data is connected)` : "";
+  return `${ctx.ticker} levels from options gamma${proxy}: ${listJoin(ctx.levels.map((l) => l.label.toLowerCase()))}.`;
+}
+
+/** What the trader's chart shows, in the buddy's words. Every number is from the chart read. */
+function chartSentences(ctx: BuddyContext): string[] {
+  const c = ctx.chart;
+  if (!c) return [];
+  const out: string[] = [];
+  out.push(
+    c.price !== null
+      ? `Your chart: ${c.symbol} at ${c.price.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}${c.changePercent !== null ? `, ${c.changePercent >= 0 ? "up" : "down"} ${Math.abs(c.changePercent)}%` : ""}.`
+      : `Your chart is on ${c.symbol}.`,
+  );
+  const mine = findIndicator(c, ctx.profile.indicators);
+  if (mine) out.push(`Your ${mine.name} reads ${mine.values.length > 0 ? mine.values.join(", ") : "nothing yet"}.`);
+  const others = c.indicators.filter((i) => i !== mine).slice(0, 3);
+  if (others.length > 0) out.push(`Also on your chart: ${others.map((i) => `${i.name}${i.values[0] ? ` ${i.values[0]}` : ""}`).join("; ")}.`);
+  if (!mine && ctx.profile.indicators.length > 0) out.push(`I don't see your ${ctx.profile.indicators[0]} on this chart.`);
+  return out;
 }
 
 function newsSentence(ctx: BuddyContext): string {
@@ -177,13 +211,18 @@ function checkSentences(ctx: BuddyContext): string[] {
     out.push(`You've got ${r.met} of ${r.total}. Still missing: ${listJoin(r.missing)}.`);
     out.push("Your rules say wait for all of them.");
   }
-  const price = ctx.pkg.snapshot?.data.price;
-  const where = price !== undefined ? describePlacement(price, ctx.levels) : null;
-  if (where && price !== undefined) out.push(`Price is ${fmt(price)}, ${where}.`);
+  // Place price among the levels only when the levels and the price are the
+  // same instrument; QQQ levels against an MNQ price would be nonsense.
+  if (!ctx.chart || ctx.chart.symbol.toUpperCase() === ctx.ticker) {
+    const price = ctx.pkg.snapshot?.data.price;
+    const where = price !== undefined ? describePlacement(price, ctx.levels) : null;
+    if (where && price !== undefined) out.push(`Price is ${fmt(price)}, ${where}.`);
+  }
   return out;
 }
 
 function priceSentence(ctx: BuddyContext): string {
+  if (ctx.chart && ctx.chart.price !== null) return chartSentences(ctx)[0] ?? "";
   const s = ctx.pkg.snapshot?.data;
   if (!s) return `I couldn't get a price for ${ctx.ticker} right now.`;
   const where = describePlacement(s.price, ctx.levels);
@@ -195,7 +234,8 @@ function baseCaveats(ctx: BuddyContext): string[] {
   const states = ctx.pkg.retrievalLog.filter((r) => r.state !== "LIVE").map((r) => `${r.key} is ${r.state}`);
   if (states.length > 0) c.push(`Not live market data: ${states.join(", ")}.`);
   if (ctx.levels.length > 0) c.push(GEX_ASSUMPTION);
-  if (ctx.rules.total > 0) c.push("The rules score counts what you ticked. Verity does not read your chart.");
+  if (ctx.chart) c.push(`Chart figures were read from your chart on ${ctx.chart.site}, as current as its own feed (shown as DELAYED).`);
+  if (ctx.rules.total > 0) c.push("The rules score counts what you ticked. Verity reads your chart's numbers, not its drawings.");
   return c;
 }
 
@@ -228,6 +268,8 @@ How you talk:
 - If the news guard is active, say so first.
 - If data is MOCK, say it is practice data when you cite it.
 - Gamma levels rest on a modeled assumption about dealer positioning. Do not present them as certain.
+- buddy.chart is what the trader's own chart shows (symbol, price, their indicators). Prefer it when they ask about price or their indicator. If its symbol differs from buddy.ticker, the gamma levels are a stand-in from buddy.ticker; say so and do not place the chart price against them.
+- If a picture of the chart is attached, you may describe what you see in words (trend, taps on a level, wicks, a pattern). Never read a number off the picture: only numbers in the package count.
 
 NUMBERS — checked automatically, a violation discards your reply:
 - Only use numbers and dates that appear in the package, verbatim. Do not calculate anything.
@@ -260,7 +302,13 @@ export class ModelBuddy implements BuddyReasoner {
           messages: [
             {
               role: "user",
-              content: `${ctx.opening ? "The session is starting. Give your opening brief." : `The trader says: ${ctx.message}`}\n\nPackage:\n${JSON.stringify(pkg, null, 2)}`,
+              content: [
+                ...(ctx.image ? [{ type: "image", source: { type: "base64", media_type: "image/jpeg", data: ctx.image } }] : []),
+                {
+                  type: "text",
+                  text: `${ctx.opening ? "The session is starting. Give your opening brief." : `The trader says: ${ctx.message}`}\n\nPackage:\n${JSON.stringify(pkg, null, 2)}`,
+                },
+              ],
             },
           ],
         }),
@@ -307,9 +355,13 @@ export function groundingPackage(ctx: BuddyContext): VerityContextPackage & { bu
       profile: ctx.profile,
       ticker: ctx.ticker,
       levels: ctx.levels,
-      placement: ctx.pkg.snapshot ? describePlacement(ctx.pkg.snapshot.data.price, ctx.levels) : null,
+      placement:
+        ctx.pkg.snapshot && (!ctx.chart || ctx.chart.symbol.toUpperCase() === ctx.ticker)
+          ? describePlacement(ctx.pkg.snapshot.data.price, ctx.levels)
+          : null,
       rules: ctx.rules,
       news: ctx.news,
+      chart: ctx.chart ?? null,
     },
   };
 }

@@ -53,6 +53,7 @@
     .msg { max-width: 90%; padding: 7px 10px; border-radius: 10px; line-height: 1.45; }
     .msg.buddy { align-self: flex-start; background: rgba(122,162,247,.1); border: 1px solid rgba(122,162,247,.3); }
     .msg.you { align-self: flex-end; background: #16191f; }
+    .msg.ind { align-self: flex-start; background: rgba(74,222,128,.08); border: 1px solid rgba(74,222,128,.35); font-family: ui-monospace, monospace; font-size: 12px; }
     .msg small { display: block; margin-top: 4px; color: #636b7a; font-size: 10px; }
     .rules { padding: 8px 12px; border-top: 1px solid #262a33; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
     .rules .score { font-weight: 700; font-variant-numeric: tabular-nums; margin-right: 4px; }
@@ -92,6 +93,7 @@
     listening: false,
     handsFree: false,
     session: null,
+    indicatorVoice: true,
   };
   const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition || null;
   const canSpeak = "speechSynthesis" in window;
@@ -154,25 +156,137 @@
   function fmt(n) {
     return Number.isInteger(n) ? String(n) : n.toFixed(2);
   }
-  function speak(text) {
+  let speakingText = "";
+  function speak(text, opts) {
     return new Promise((resolve) => {
       if (!canSpeak) return resolve();
       window.speechSynthesis.cancel();
       const u = new SpeechSynthesisUtterance(text);
       const v = window.speechSynthesis.getVoices().find((x) => x.name === state.voice);
       if (v) u.voice = v;
-      u.onend = resolve;
-      u.onerror = resolve;
+      if (opts && opts.indicator) {
+        // The indicator gets its own sound: lower and quicker than the buddy.
+        u.pitch = 0.6;
+        u.rate = 1.15;
+      }
+      speakingText = text;
+      const done = () => {
+        speakingText = "";
+        resolve();
+      };
+      u.onend = done;
+      u.onerror = done;
       window.speechSynthesis.speak(u);
     });
   }
+  function interrupt() {
+    if (canSpeak && window.speechSynthesis.speaking) window.speechSynthesis.cancel();
+  }
+
+  /**
+   * Was this "speech" just the buddy's own voice coming back through the mic?
+   * Laptop speakers feed the microphone, so while the buddy talks the
+   * recogniser hears her. Treat it as an echo when most of what was heard is
+   * words she is saying right now. Mirrors isEcho() in lib/buddy/voice.ts.
+   */
+  function isEcho(heard) {
+    if (!speakingText) return false;
+    const words = (t) => t.toLowerCase().replace(/[^a-z0-9\s]/g, " ").split(/\s+/).filter(Boolean);
+    const h = words(heard);
+    if (h.length === 0) return true;
+    const said = new Set(words(speakingText));
+    const hits = h.filter((w) => said.has(w)).length;
+    return hits / h.length >= 0.6;
+  }
+
+  // ---- the chart ------------------------------------------------------------
+  /**
+   * Read what the charting page shows as text: the tab title (symbol, price,
+   * change) and the legend rows (instrument and indicators with values).
+   * Tuned on TradingView's layout; on other sites only the title is used.
+   */
+  function readChart() {
+    const root = document.querySelector('[class*="legend-"]');
+    let rows = [];
+    if (root) {
+      rows = [...root.querySelectorAll('[class*="item-"]')]
+        .filter((r) => /(^|\s)(series|study)-/.test(r.className))
+        .map((r) => r.innerText.split("\n").map((t) => t.trim()).filter(Boolean).join(" | "))
+        .filter(Boolean);
+    }
+    return { title: document.title.slice(0, 200), site: location.hostname, legend: [...new Set(rows)].slice(0, 20) };
+  }
+
+  async function capture() {
+    // Hide the buddy for the shot so it reads the chart, not itself.
+    host.style.visibility = "hidden";
+    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    let image = null;
+    try {
+      const res = await chrome.runtime.sendMessage({ type: "capture" });
+      image = res && res.image;
+    } catch {
+      image = null;
+    }
+    host.style.visibility = "";
+    return image;
+  }
+
+  // ---- your indicator, out loud ----------------------------------------------
+  const norm = (t) => t.toLowerCase().replace(/[^a-z0-9]/g, "");
+  let lastIndicator = null;
+  let lastSpokeAt = 0;
+  function myIndicatorRow() {
+    const wanted = (state.profile && state.profile.indicators) || [];
+    if (wanted.length === 0) return null;
+    for (const row of readChart().legend) {
+      const parts = row.split(" | ");
+      const name = norm(parts.slice(0, 2).join(" "));
+      if (wanted.some((w) => norm(w) && (name.includes(norm(w)) || norm(w).includes(norm(parts[0] || ""))))) return parts;
+    }
+    return null;
+  }
+  /**
+   * Speak when the trader's indicator changes state: a value appears or
+   * disappears (a signal plot goes from ∅ to a number), or any word in its
+   * row changes (LONG to SHORT). Ticking numbers alone stay quiet, or it would
+   * never stop talking. At most once every 8 seconds.
+   */
+  function watchIndicator() {
+    if (!state.started || !state.indicatorVoice) return;
+    const parts = myIndicatorRow();
+    if (!parts) return;
+    const shape = parts.map((p) => (p === "∅" ? "∅" : /^[+\-−]?[\d,.]+%?$/.test(p) ? "#" : p)).join("|");
+    if (lastIndicator !== null && shape !== lastIndicator && Date.now() - lastSpokeAt > 8000 && !state.speaking && !state.busy) {
+      const name = parts[0];
+      const values = parts.slice(1).filter((p) => p !== "∅").join(", ");
+      const line = values ? `${name}: ${values}` : `${name} cleared`;
+      lastSpokeAt = Date.now();
+      addMsg("ind", line, "Your indicator");
+      state.speaking = true;
+      setState(statusText());
+      speak(line, { indicator: true }).then(() => {
+        state.speaking = false;
+        setState(statusText());
+      });
+    }
+    lastIndicator = shape;
+  }
+  setInterval(watchIndicator, 1500);
 
   function renderPanels() {
     const s = state.session;
     strip.replaceChildren();
+    const c = s && s.chart ? s.chart.data : null;
+    if (c) {
+      strip.append(el("span", "chip price", `${c.symbol} ${c.price !== null ? c.price.toLocaleString("en-US", { minimumFractionDigits: 2 }) : ""}`));
+      strip.append(el("span", "chip mock", "FROM YOUR CHART · " + s.chart.provenance.state));
+    }
+    const sameSymbol = !c || c.symbol.toUpperCase() === (s && s.ticker);
     if (s && s.levels) {
+      if (!sameSymbol) strip.append(el("span", "chip", `${s.ticker} gamma (stand-in):`));
       if (s.levels.provenance.state !== "LIVE") strip.append(el("span", "chip mock", s.levels.provenance.state));
-      const price = s.snapshot ? s.snapshot.data.price : null;
+      const price = s.snapshot && sameSymbol ? s.snapshot.data.price : null;
       let placed = price === null;
       for (const l of s.levels.data) {
         if (!placed && price >= l.price) {
@@ -211,7 +325,9 @@
   }
 
   async function call(body) {
-    const res = await chrome.runtime.sendMessage({ type: "buddy", body: { ...body, ticker: "QQQ", ticked: state.ticked } });
+    const chart = readChart();
+    const image = body.refresh ? null : await capture();
+    const res = await chrome.runtime.sendMessage({ type: "buddy", body: { ...body, ticker: "QQQ", ticked: state.ticked, chart, image } });
     if (!res || res.error) {
       addMsg("buddy", res && res.error ? res.error : "Couldn't reach Verity.");
       return null;
@@ -234,6 +350,8 @@
       addMsg("buddy", res.reply.text, res.reply.engineLabel);
       state.speaking = true;
       setState(statusText());
+      // The mic stays open while she talks, so the trader can cut in.
+      if (state.handsFree) listen();
       await speak(res.reply.text);
       state.speaking = false;
     }
@@ -255,6 +373,12 @@
         text += e.results[i][0].transcript;
         if (e.results[i].isFinal) finalText += e.results[i][0].transcript;
       }
+      if (state.speaking && isEcho(text)) {
+        finalText = "";
+        return;
+      }
+      // Two real words while she's talking: she stops, like a person would.
+      if (state.speaking && text.trim().split(/\s+/).length >= 2) interrupt();
       input.value = text;
     };
     rec.onerror = (e) => {
@@ -268,7 +392,7 @@
       state.listening = false;
       setState(statusText());
       const said = finalText.trim();
-      if (said) send(said);
+      if (said && !isEcho(said) && !state.busy) send(said);
       else if (state.handsFree) setTimeout(listen, 250);
     };
     state.listening = true;
@@ -321,6 +445,17 @@
     b.addEventListener("click", () => state.started && !state.busy && send(q));
     quick.append(b);
   }
+  // Tap her face to stop her mid-sentence.
+  orb.style.cursor = "pointer";
+  orb.title = "Tap to interrupt";
+  orb.addEventListener("click", interrupt);
+  const indBtn = el("button", "", "Indicator voice: on");
+  indBtn.type = "button";
+  indBtn.addEventListener("click", () => {
+    state.indicatorVoice = !state.indicatorVoice;
+    indBtn.textContent = `Listening to ${state.profile.indicators[0]}: ${state.indicatorVoice ? "on" : "off"}`;
+  });
+  quick.append(indBtn);
   closeBtn.addEventListener("click", () => {
     stopHandsFree();
     if (canSpeak) window.speechSynthesis.cancel();
@@ -376,6 +511,13 @@
       return;
     }
     nameEl.textContent = state.profile.name;
+    if (!state.profile.indicators || state.profile.indicators.length === 0) {
+      state.indicatorVoice = false;
+      indBtn.textContent = "No indicator set: add one on the Buddy page";
+      indBtn.disabled = true;
+    } else {
+      indBtn.textContent = `Listening to ${state.profile.indicators[0]}: on`;
+    }
     orb.textContent = state.profile.name.charAt(0).toUpperCase();
     bubble.textContent = orb.textContent;
     setState(statusText());

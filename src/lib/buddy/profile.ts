@@ -10,7 +10,7 @@
  * browser, a microphone or a speaker.
  */
 
-export type SetupStepId = "name" | "market" | "confluences" | "noTrade" | "risk" | "style";
+export type SetupStepId = "name" | "market" | "confluences" | "indicators" | "noTrade" | "risk" | "style";
 
 export interface BuddyProfile {
   /** What the trader calls their buddy. */
@@ -19,6 +19,11 @@ export interface BuddyProfile {
   market: string[];
   /** What must be true before a trade is taken. */
   confluences: string[];
+  /**
+   * Indicators the trader already uses, by name. The buddy listens to these on
+   * the chart and says out loud when they change. Optional: empty is "none".
+   */
+  indicators: string[];
   /** When the trader stays out. */
   noTrade: string[];
   /** Stops, targets, size. */
@@ -62,6 +67,12 @@ export const SETUP_STEPS: readonly SetupStep[] = [
     question: "What do you need to see before you take a trade?",
     example: "Order block, OTE zone, fair value gap, and my UT plus STC trigger",
     label: "Entry confluences",
+  },
+  {
+    id: "indicators",
+    question: "Do you use an indicator I should listen to? Tell me its name, or say none.",
+    example: "TFB Lite and RSI",
+    label: "Indicators I listen to",
   },
   {
     id: "noTrade",
@@ -135,12 +146,13 @@ export function parseName(answer: string): string {
 }
 
 export function emptyProfile(): BuddyProfile {
-  return { name: DEFAULT_BUDDY_NAME, market: [], confluences: [], noTrade: [], risk: [], style: [] };
+  return { name: DEFAULT_BUDDY_NAME, market: [], confluences: [], indicators: [], noTrade: [], risk: [], style: [] };
 }
 
 /** Apply one answer to the profile, replacing what that step held before. */
 export function applyAnswer(profile: BuddyProfile, step: SetupStepId, answer: string): BuddyProfile {
   if (step === "name") return { ...profile, name: parseName(answer) };
+  if (step === "indicators" && /^\s*(none|no|nope|nothing|not really|i don'?t)\b/i.test(answer)) return { ...profile, indicators: [] };
   return { ...profile, [step]: splitAnswer(answer) };
 }
 
@@ -163,9 +175,12 @@ export function parseStoredProfile(raw: unknown): BuddyProfile | null {
   if (typeof raw !== "object" || raw === null) return null;
   const r = raw as Record<string, unknown>;
   if (typeof r.name !== "string" || r.name.trim() === "") return null;
-  const lists = ["market", "confluences", "noTrade", "risk", "style"] as const;
+  const lists = ["market", "confluences", "indicators", "noTrade", "risk", "style"] as const;
   const out = emptyProfile();
   out.name = r.name;
+  // Profiles saved before the indicator step existed have no `indicators`;
+  // that means "none yet", not a corrupt profile.
+  if (r.indicators === undefined) r.indicators = [];
   for (const k of lists) {
     const v = r[k];
     if (!Array.isArray(v) || !v.every((x) => typeof x === "string")) return null;

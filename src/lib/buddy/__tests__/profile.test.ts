@@ -82,6 +82,16 @@ describe("profile", () => {
     expect(missingSteps(p)).toEqual([]);
   });
 
+  it("treats 'none' as no indicators, and names as a list", () => {
+    expect(applyAnswer(emptyProfile(), "indicators", "none really").indicators).toEqual([]);
+    expect(applyAnswer(emptyProfile(), "indicators", "TFB Lite and RSI").indicators).toEqual(["TFB Lite", "RSI"]);
+  });
+
+  it("loads a profile saved before the indicator step existed", () => {
+    const { indicators: _omit, ...old } = { ...emptyProfile(), market: ["MNQ"] };
+    expect(parseStoredProfile(old)?.indicators).toEqual([]);
+  });
+
   it("rejects a malformed stored profile instead of half-loading it", () => {
     expect(parseStoredProfile(null)).toBeNull();
     expect(parseStoredProfile({ name: "Nova", market: "MNQ" })).toBeNull();

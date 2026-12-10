@@ -159,6 +159,15 @@ have no data adapter, so an index ETF's gamma stands in, labelled as such.
 profile from the app's own pages, injects a floating buddy into the tab the
 trader chooses, and calls `/api/buddy` through its service worker. It has no
 data or logic of its own; see `extension/README.md`.
+The extension also reads the trader's chart: the tab title and legend text
+(symbol, price, indicator values) go to `lib/buddy/chart.ts`, which labels
+them DELAYED with source `trader-chart` (as current as the trader's own
+feed, which Verity cannot verify), and they join the buddy's package so the
+grounding check accepts them. A screenshot goes to the model buddy only for
+shapes; any figure read off a picture fails grounding by design. The
+trader's own indicator (named in setup) is watched in the legend and spoken
+when its state changes. The mic stays open while the buddy talks so the
+trader can cut in; `lib/buddy/voice.ts` tells the trader from her echo.
 
 **Absent.** Auth (`userId` is hardcoded `"local-user"`), persistence (no
 database is wired; the entity list in §9 is a schema sketch), voice on the

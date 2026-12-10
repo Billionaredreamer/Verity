@@ -30,6 +30,7 @@ import {
   type TradeEntry,
 } from "@/lib/buddy/session";
 import type { Provenance, Sourced, TickerSnapshot } from "@/lib/schema/core";
+import { isEcho, shouldInterrupt } from "@/lib/buddy/voice";
 import {
   canSpeak,
   getRecognitionCtor,
@@ -99,6 +100,9 @@ export function SessionView() {
   // The mic callback outlives renders; it calls the latest `send` through this
   // ref so it never talks to the API with a stale profile or ticker.
   const sendRef = useRef<(text: string) => Promise<void>>(async () => {});
+  // What the buddy is saying right now, so the mic can tell her echo from the trader.
+  const speakingRef = useRef("");
+  const busyRef = useRef(false);
   const handsFreeRef = useRef(false);
   const transcriptRef = useRef<HTMLDivElement | null>(null);
 
@@ -174,6 +178,12 @@ export function SessionView() {
         text += r[0].transcript;
         if (r.isFinal) finalText += r[0].transcript;
       }
+      if (speakingRef.current && isEcho(text, speakingRef.current)) {
+        finalText = "";
+        return;
+      }
+      // The trader is talking over her: she stops, like a person would.
+      if (shouldInterrupt(text, speakingRef.current)) window.speechSynthesis?.cancel();
       setInput(text);
     };
     rec.onerror = (e) => {
@@ -188,7 +198,7 @@ export function SessionView() {
       recRef.current = null;
       setListening(false);
       const said = finalText.trim();
-      if (said) void sendRef.current(said);
+      if (said && !isEcho(said, speakingRef.current) && !busyRef.current) void sendRef.current(said);
       else if (handsFreeRef.current) window.setTimeout(listen, 250);
     };
     recRef.current = rec;
@@ -203,8 +213,16 @@ export function SessionView() {
   async function say(text: string) {
     if (!speakAloud || !voiceOut) return;
     setSpeaking(true);
+    speakingRef.current = text;
+    // Mic open while she talks, so the trader can cut in.
+    if (handsFreeRef.current) listen();
     await speak(text, voiceName);
+    speakingRef.current = "";
     setSpeaking(false);
+  }
+
+  function interrupt() {
+    if (typeof window !== "undefined" && window.speechSynthesis?.speaking) window.speechSynthesis.cancel();
   }
 
   async function send(text: string, opening = false) {
@@ -213,7 +231,9 @@ export function SessionView() {
     setInput("");
     if (!opening) setLines((l) => [...l, { who: "you", text: message }]);
     setBusy(true);
+    busyRef.current = true;
     const res = await call(opening ? { opening: true } : { message });
+    busyRef.current = false;
     setBusy(false);
     const reply = res?.reply;
     if (reply) {
@@ -350,15 +370,18 @@ export function SessionView() {
           <Card
             title={
               <div className="flex items-center gap-3">
-                <span
-                  aria-hidden="true"
+                <button
+                  type="button"
+                  onClick={interrupt}
+                  aria-label={speaking ? `Interrupt ${profile.name}` : profile.name}
+                  title={speaking ? "Tap to interrupt" : undefined}
                   className={cn(
                     "flex h-9 w-9 items-center justify-center rounded-full border-2 border-accent bg-accent/15 text-sm font-semibold text-accent",
                     (speaking || busy) && "animate-pulse",
                   )}
                 >
                   {profile.name.charAt(0)}
-                </span>
+                </button>
                 <div>
                   <div className="text-sm font-medium">{profile.name}</div>
                   <div className="text-2xs text-faint">
@@ -458,7 +481,7 @@ export function SessionView() {
                 <p className="mt-2 text-2xs text-faint">
                   {canListen
                     ? handsFree
-                      ? "Just talk. The mic reopens after each reply."
+                      ? "Just talk, even over her: she stops when you cut in. Or tap her icon."
                       : "Type, or start a hands-free call and just talk."
                     : "Voice input isn't available in this browser. Typing works."}
                 </p>

@@ -12,6 +12,7 @@ import { checkGrounding } from "@/lib/ai/grounding";
 import { DeterministicBuddy, detectIntent, groundingPackage, ModelBuddy, type BuddyContext } from "../buddyReasoner";
 import { applyAnswer, emptyProfile } from "../profile";
 import { buildLevels, checkRules, newsGuard } from "../session";
+import { parseChart } from "../chart";
 
 const prov = provenance("MOCK", "test");
 const cpi: EconomicEvent = { id: "e1", kind: "cpi", title: "Consumer Price Index", scheduledFor: "2026-12-09T13:30:00Z", importance: "high", tickers: [] };
@@ -84,7 +85,7 @@ describe("DeterministicBuddy", () => {
 
   it("never claims the app checked the chart", async () => {
     const r = await buddy.reply(ctx({ message: "check my setup" }));
-    expect(r.caveats.join(" ")).toContain("does not read your chart");
+    expect(r.caveats.join(" ")).toContain("counts what you ticked");
   });
 });
 
@@ -107,5 +108,40 @@ describe("ModelBuddy", () => {
     expect(r.engine).toBe("deterministic");
     expect(r.text).not.toContain("611");
     expect(r.caveats[0]).toContain("rejected");
+  });
+});
+
+describe("reading the trader's chart", () => {
+  const buddy = new DeterministicBuddy();
+  const chart = parseChart({
+    title: "MNQ1! 26,876.50 ▼ −0.03% Unnamed",
+    site: "www.tradingview.com",
+    legend: ["M | Micro E-mini Nasdaq-100 Index Futures | C | 26,874.50", "TFB Lite | 4 | 1", "RSI | 14 close | 54.21"],
+  });
+
+  function withChart(message: string, opening = false): BuddyContext {
+    const c = ctx({ message, opening });
+    return { ...c, profile: { ...c.profile, indicators: ["TFB Lite"] }, chart };
+  }
+
+  it("quotes the chart's price and the trader's own indicator, grounded", async () => {
+    const c = withChart("what do you see?");
+    const r = await buddy.reply(c);
+    expect(r.text).toContain("MNQ1! at 26,876.50");
+    expect(r.text).toContain("Your TFB Lite reads 4, 1");
+    expect(grounded(c, r.text)).toBe(true);
+  });
+
+  it("says the gamma levels are a stand-in when the chart is a different symbol", async () => {
+    const c = withChart("", true);
+    const r = await buddy.reply(c);
+    expect(r.text).toContain("standing in for MNQ1!");
+    expect(grounded(c, r.text)).toBe(true);
+  });
+
+  it("does not place an MNQ price against QQQ levels", async () => {
+    const c = withChart("check my setup");
+    const r = await buddy.reply(c);
+    expect(r.text).not.toMatch(/Price is \d/);
   });
 });
